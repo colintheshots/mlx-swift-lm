@@ -113,12 +113,29 @@ public struct NaiveStreamingDetokenizer: StreamingDetokenizer {
         // boundary, so that holds; a decode that rewrote an already-emitted
         // interior character would re-emit the tail (no worse than the old
         // behavior, and not observed in practice).
-        let common = newSegment.commonPrefix(with: segment)
-        let new = newSegment.dropFirst(common.count)
+        // The comparison runs over unicode scalars, not Characters. `commonPrefix(with:)`
+        // and `dropFirst(_:)` work in grapheme clusters, and a combining mark joins the
+        // cluster its base character opened -- Devanagari "\u{915}" + "\u{93f}" is a single
+        // Character. Comparing clusters therefore finds no common prefix when a mark arrives
+        // and re-emits the base character, so streamed text accumulates as "\u{915}\u{915}\u{93f}"
+        // rather than "\u{915}\u{93f}". Scalars make the mark its own unit of comparison,
+        // which fixes Indic scripts, Thai, Arabic with diacritics, combining accents and
+        // emoji ZWJ sequences while preserving the whitespace-rewrite behaviour above.
+        let previous = segment.unicodeScalars
+        let current = newSegment.unicodeScalars
+        var previousIndex = previous.startIndex
+        var currentIndex = current.startIndex
+        while previousIndex < previous.endIndex, currentIndex < current.endIndex,
+            previous[previousIndex] == current[currentIndex]
+        {
+            previousIndex = previous.index(after: previousIndex)
+            currentIndex = current.index(after: currentIndex)
+        }
+        let new = String(String.UnicodeScalarView(current[currentIndex...]))
 
         // if the new segment ends with REPLACEMENT CHARACTER this means
         // that the token didn't produce a complete unicode character
-        if new.last == "\u{fffd}" {
+        if new.unicodeScalars.last == "\u{fffd}" {
             return nil
         }
 
@@ -128,6 +145,6 @@ public struct NaiveStreamingDetokenizer: StreamingDetokenizer {
             self.segment = newSegment
         }
 
-        return String(new)
+        return new
     }
 }
